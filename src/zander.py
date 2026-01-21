@@ -23,30 +23,30 @@ class JasonTheFish:
         self.board = board
 
         # model ###########
-        self.device = "cpu"
-        self.model = JasonNNUE().to(self.device)
+        #self.device = "cpu"
+        #self.model = JasonNNUE().to(self.device)
         
         # load weights
         # self.model.load_state_dict(torch.load(MODEL_PATH))
         
-        self.model.eval()
-        try:
-            self.model = torch.compile(self.model, mode="reduce-overhead")
-            print("torch.compile successful.")
-        except Exception as e:
-            print(f"torch.compile failed ({e}), using eager mode.")
+        #self.model.eval()
+        #try:
+        #    self.model = torch.compile(self.model, mode="reduce-overhead")
+        #    print("huzza - torch.compile successful.")
+        #except Exception as e:
+        #    print(f"NOOOO - torch.compile failed ({e}).")
         # model ###########
 
         self.tt = {}
 
         self.stockfish_model = chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH) # temp stockfish eval
 
-    def eval(self):
+    def eval(self, curr_depth):
         return self.nnue.eval_single(self.board)
 
     # temp stockfish eval for testing
     def eval_stockfish(self, curr_depth):
-        info = self.model.analyse(self.board, chess.engine.Limit(depth=1))
+        info = self.stockfish_model.analyse(self.board, chess.engine.Limit(depth=1))
         score = info["score"].pov(self.board.turn)
 
         if score.is_mate():
@@ -57,7 +57,7 @@ class JasonTheFish:
 
     # quiescence search
     def q_search(self, alpha, beta, curr_depth):
-        stand_pat = self.eval(curr_depth) # eval
+        stand_pat = self.eval_stockfish(curr_depth) # eval
 
         if stand_pat >= beta:
             return beta
