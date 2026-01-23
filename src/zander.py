@@ -3,7 +3,7 @@ import chess.engine
 import chess.polyglot
 import math
 import torch
-from .model import JasonNNUE
+from model import JasonNNUE
 
 ################################# Constants #################################
 
@@ -16,6 +16,7 @@ LOWERBOUND = 1
 UPPERBOUND = 2
 
 MATE_SCORE = 30000
+MATE_CUTOFF = 29000 # scores above this area treated as mate-related
 
 #############################################################################
 
@@ -69,11 +70,18 @@ class JasonTheFish:
         if score.is_mate():
             m = score.mate()
             return (MATE_SCORE - curr_depth) if m > 0 else (-MATE_SCORE + curr_depth)
-        
+
         return score.score()
 
     # quiescence search
     def q_search(self, alpha, beta, curr_depth):
+        # check game over
+        if self.board.is_game_over():
+            if self.board.is_checkmate():
+                return -MATE_SCORE + curr_depth
+            else:
+                return 0
+
         stand_pat = self.eval_stockfish(curr_depth) # eval
 
         if stand_pat >= beta:
@@ -105,6 +113,7 @@ class JasonTheFish:
         if self.board.is_repetition(2) or self.board.can_claim_fifty_moves():
             return 0
         
+        # tt lookup
         key = chess.polyglot.zobrist_hash(self.board)
         tt_entry = self.tt.get(key)
         depth_rem = depth - curr_depth
@@ -112,8 +121,8 @@ class JasonTheFish:
         # refer to transposition table
         if tt_entry and tt_entry.depth >= depth_rem:
             val = tt_entry.value
-            if val > 20000: val -= curr_depth  # Adjust mate score
-            elif val < -20000: val += curr_depth
+            if val > MATE_CUTOFF: val -= curr_depth  # Adjust mate score
+            elif val < -MATE_CUTOFF: val += curr_depth
 
             if tt_entry.flag == EXACT: return val
             elif tt_entry.flag == LOWERBOUND: alpha = max(alpha, val)
@@ -125,16 +134,16 @@ class JasonTheFish:
         # end recursion
         if curr_depth == depth:
             return self.q_search(alpha, beta, curr_depth)
-        
 
-        moves = list(self.board.legal_moves)
+        # move ordering
+        tt_best_move = tt_entry.best_move if tt_entry else None
+        def move_score(move):
+            if move == tt_best_move: return 3
+            if self.board.is_capture(move): return 2
+            if self.board.gives_check(move): return 1
+            else: return 0
 
-        # 1. Search captures & checks first
-        moves.sort(key=lambda m: self.board.is_capture(m) or self.board.gives_check(m), reverse=True)
-        # 2. Search best move
-        if tt_entry and tt_entry.best_move in moves:
-            moves.remove(tt_entry.best_move)
-            moves.insert(0, tt_entry.best_move)
+        moves = sorted(self.board.legal_moves, key=move_score, reverse=True)
         
         max_score = -50000
         best_move = None
@@ -146,7 +155,10 @@ class JasonTheFish:
             self.board.pop()
 
             if score >= beta:
-                self.tt[key] = TTEntry(depth_rem, beta, LOWERBOUND, move)
+                tt_val = beta
+                if tt_val > MATE_CUTOFF: tt_val -= curr_depth
+                elif tt_val < -MATE_CUTOFF: tt_val += curr_depth
+                self.tt[key] = TTEntry(depth_rem, tt_val, LOWERBOUND, move)
                 return beta
             
             if score > alpha:
@@ -157,8 +169,8 @@ class JasonTheFish:
                 max_score = score
 
         tt_val = max_score
-        if tt_val > 20000: tt_val += curr_depth
-        if tt_val < -20000: tt_val -= curr_depth
+        if tt_val > MATE_CUTOFF: tt_val -= curr_depth
+        if tt_val < -MATE_CUTOFF: tt_val += curr_depth
 
         
         if tt_val <= orig_alpha:
@@ -171,20 +183,39 @@ class JasonTheFish:
     def get_best_move(self, depth):
         self.nodes = 0
         best_move = None
-        max_val = -50000
-        alpha = -50000
-        beta = 50000
+        
+        for iter in range(1, depth + 1):
+            max_val = -50000
+            alpha = -50000
+            beta = 50000
 
-        for move in self.board.legal_moves:
-            self.board.push(move)
-            val = -self.negamax(depth, -beta, -alpha, 1)
-            self.board.pop()
+            temp_best_move = None
+
+            # Use TT move if available for the root
+            key = chess.polyglot.zobrist_hash(self.board)
+            root_tt = self.tt.get(key)
+            tt_move = root_tt.best_move if root_tt else None
+
+            # moves sorting
+            moves = sorted(self.board.legal_moves, key=lambda m: 1 if m == tt_move else 0, reverse=True)
+
+            for move in moves:
+                self.board.push(move)
+                val = -self.negamax(iter, -beta, -alpha, 1)
+                self.board.pop()
+                
+                if val > max_val:
+                    max_val = val
+                    temp_best_move = move
+                
+                alpha = max(alpha, val)
             
-            if val > max_val:
-                max_val = val
-                best_move = move
-            
-            alpha = max(alpha, val)
+            best_move = temp_best_move
+            print(f"Depth {iter} completed. Nodes: {self.nodes}. Best move: {best_move}")
+            print(alpha)
+
+            # if alpha > MATE_SCORE - 100:
+                # break
 
         print(f"NODES EVALUATED AT DEPTH {depth}: {self.nodes}")
 
