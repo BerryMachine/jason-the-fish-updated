@@ -2,7 +2,7 @@ import chess
 import chess.engine
 import math
 import torch
-from model import JasonNNUE
+from .model import JasonNNUE
 
 ################################# Constants #################################
 
@@ -21,6 +21,7 @@ UPPER_BOUND = 2
 class JasonTheFish:
     def __init__(self, board):
         self.board = board
+        self.nodes = 0
 
         # model ###########
         #self.device = "cpu"
@@ -46,6 +47,8 @@ class JasonTheFish:
 
     # temp stockfish eval for testing
     def eval_stockfish(self, curr_depth):
+        self.nodes += 1 # count evals
+
         info = self.stockfish_model.analyse(self.board, chess.engine.Limit(depth=1))
         score = info["score"].pov(self.board.turn)
 
@@ -115,6 +118,7 @@ class JasonTheFish:
         return max_score
     
     def get_best_move(self, depth):
+        self.nodes = 0
         best_move = None
         max_val = -50000
         alpha = -50000
@@ -130,8 +134,10 @@ class JasonTheFish:
                 best_move = move
             
             alpha = max(alpha, val)
+        
+        print(f"NODES EVALUATED AT DEPTH {depth}: {self.nodes}")
 
         return best_move
     
     def cleanup(self):
-        self.model.quit()
+        self.stockfish_model.quit()
