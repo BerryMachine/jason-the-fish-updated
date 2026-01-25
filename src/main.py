@@ -3,8 +3,10 @@ from .zander import JasonTheFish
 import chess
 import time
 
-# Write code here that runs once
-# Can do things like load models from huggingface, make connections to subprocesses, etcwenis
+
+
+
+
 bota = None
 
 @chess_manager.entrypoint
@@ -18,7 +20,7 @@ def test_func(ctx: GameContext):
 
     print(f"JasonTheFish is thinking... (Turn: {'White' if ctx.board.turn else 'Black'})")
 
-    best_move = bota.get_best_move(depth=3)
+    best_move = bota.get_best_move(depth=4)
 
     print()
     print("got move")

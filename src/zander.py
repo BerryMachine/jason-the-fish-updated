@@ -3,7 +3,7 @@ import chess.engine
 import chess.polyglot
 import math
 import torch
-from model import JasonNNUE
+from .model import JasonNNUE
 
 ################################# Constants #################################
 
@@ -64,12 +64,18 @@ class JasonTheFish:
     def eval_stockfish(self, curr_depth):
         self.nodes += 1
 
+        if self.board.is_insufficient_material():
+            return 0
+
         info = self.stockfish_model.analyse(self.board, chess.engine.Limit(depth=1))
         score = info["score"].pov(self.board.turn)
 
         if score.is_mate():
             m = score.mate()
             return (MATE_SCORE - curr_depth) if m > 0 else (-MATE_SCORE + curr_depth)
+        
+        if score is None:
+            print(self.board)
 
         return score.score()
 
@@ -90,7 +96,7 @@ class JasonTheFish:
             alpha = stand_pat
 
         for move in self.board.legal_moves:
-            if self.board.is_capture(move) or self.board.gives_check(move):
+            if self.board.is_capture(move) or self.board.gives_check(move) or move.promotion:
                 self.board.push(move)
                 score = -self.q_search(-beta, -alpha, curr_depth + 1)
                 self.board.pop()
@@ -110,7 +116,7 @@ class JasonTheFish:
                 return 0
 
         # draw / repetition detection
-        if self.board.is_repetition(2) or self.board.can_claim_fifty_moves():
+        if self.board.is_repetition(3) or self.board.can_claim_fifty_moves():
             return 0
         
         # tt lookup
@@ -138,7 +144,8 @@ class JasonTheFish:
         # move ordering
         tt_best_move = tt_entry.best_move if tt_entry else None
         def move_score(move):
-            if move == tt_best_move: return 3
+            if move == tt_best_move: return 4
+            if move.promotion == chess.QUEEN or move.promotion == chess.KNIGHT: return 3
             if self.board.is_capture(move): return 2
             if self.board.gives_check(move): return 1
             else: return 0
@@ -152,6 +159,8 @@ class JasonTheFish:
         for move in moves:
             self.board.push(move)
             score = -self.negamax(depth, -beta, -alpha, curr_depth + 1)
+            if move.promotion:
+                print(f"[DEBUG] - score: {score} for {move}")
             self.board.pop()
 
             if score >= beta:
@@ -197,7 +206,13 @@ class JasonTheFish:
             tt_move = root_tt.best_move if root_tt else None
 
             # moves sorting
-            moves = sorted(self.board.legal_moves, key=lambda m: 1 if m == tt_move else 0, reverse=True)
+            def root_move_score(m):
+                score = 0
+                if m == tt_move: score += 10
+                if m.promotion == chess.QUEEN: score += 5
+                return score
+
+            moves = sorted(self.board.legal_moves, key=root_move_score, reverse=True)
 
             for move in moves:
                 self.board.push(move)
@@ -211,8 +226,8 @@ class JasonTheFish:
                 alpha = max(alpha, val)
             
             best_move = temp_best_move
-            print(f"Depth {iter} completed. Nodes: {self.nodes}. Best move: {best_move}")
-            print(alpha)
+            print(f"[DEBUG] - Depth {iter} | Nodes: {self.nodes} | Best move: {best_move}")
+            print(f"[DEBUG] - Alpha: {alpha}")
 
             # if alpha > MATE_SCORE - 100:
                 # break
