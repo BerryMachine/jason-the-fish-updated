@@ -15,8 +15,10 @@ EXACT = 0
 LOWERBOUND = 1
 UPPERBOUND = 2
 
+# magic numbers
 MATE_SCORE = 30000
 MATE_CUTOFF = 29000 # scores above this area treated as mate-related
+MAX_TT_ENTRIES = 500000 # when tt entries get too old
 
 #############################################################################
 
@@ -32,6 +34,7 @@ class TTEntry:
 class JasonTheFish:
     def __init__(self, board):
         self.board = board
+        self.move_count = 0
 
         # model ###########
         # self.device = "cpu"
@@ -167,7 +170,7 @@ class JasonTheFish:
                 tt_val = beta
                 if tt_val > MATE_CUTOFF: tt_val -= curr_depth
                 elif tt_val < -MATE_CUTOFF: tt_val += curr_depth
-                self.tt[key] = TTEntry(depth_rem, tt_val, LOWERBOUND, move)
+                self.store_tt(key, TTEntry(depth_rem, tt_val, LOWERBOUND, move))
                 return beta
             
             if score > alpha:
@@ -183,11 +186,19 @@ class JasonTheFish:
 
         
         if tt_val <= orig_alpha:
-            self.tt[key] = TTEntry(depth_rem, tt_val, UPPERBOUND, best_move)
+            self.store_tt(key, TTEntry(depth_rem, tt_val, UPPERBOUND, best_move))
         else:
-            self.tt[key] = TTEntry(depth_rem, tt_val, EXACT, best_move)
+            self.store_tt(key, TTEntry(depth_rem, tt_val, EXACT, best_move))
         
         return tt_val
+
+    def store_tt(self, key, entry):
+        old = self.tt.get(key)
+        if old is None or entry.depth >= old.depth:
+            if len(self.tt) >= MAX_TT_ENTRIES:
+                self.tt.pop(next(iter(self.tt)))
+            self.tt[key] = entry
+
     
     def get_best_move(self, depth):
         self.nodes = 0
@@ -233,6 +244,9 @@ class JasonTheFish:
                 # break
 
         print(f"NODES EVALUATED AT DEPTH {depth}: {self.nodes}")
+        print(len(self.tt))
+
+        self.move_count += 1
 
         return best_move
     

@@ -20,7 +20,9 @@ def test_func(ctx: GameContext):
 
     print(f"JasonTheFish is thinking... (Turn: {'White' if ctx.board.turn else 'Black'})")
 
+    print("-----------------------")
     best_move = bota.get_best_move(depth=4)
+    print("-----------------------")
 
     print()
     print("got move")

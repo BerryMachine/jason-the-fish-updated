@@ -49,5 +49,42 @@ def test_underpromotion():
     
     bot.cleanup()
 
+def test_mate_three():
+    board = chess.Board("r3k2r/ppp2pp1/3q4/4n1Bp/3pP1n1/3P4/PPP1B1PP/R2Q1RK1 b - - 0 1")
+    expected = ["e5f3", "d6h2", "h2h1"]
+    responses = ["f1f3", "g1f1"]
+    bot = JasonTheFish(board)
+
+    print("Position")
+    print(board, "\n")
+
+    print("Testing...")
+
+    for i in range(3):
+        print(f"JasonTheFish is thinking... (Turn: {'White' if board.turn else 'Black'})")
+
+        print("-----------------------")
+        best_move = bot.get_best_move(depth=4)
+        print("-----------------------")
+
+        print()
+        print("got move")
+        print()
+
+        if str(best_move) == expected[i]:
+            print("correct #1")
+            board.push(best_move)
+
+            if board.is_checkmate():
+                print("huzza: checkmated")
+                return 0
+
+            board.push(chess.Move.from_uci(responses[i]))
+            print()
+        else:
+            print("NOOOO: wrong move")
+            print(board)
+
+
 if __name__ == "__main__":
-    test_promotion()
+    test_mate_three()
