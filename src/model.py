@@ -24,25 +24,30 @@ def get_sparse_indices(board):
     
     return torch.tensor(indices, dtype=torch.long)
 
+# single piece index
+def get_feature_indices(piece: chess.Piece, square):
+    p_type = piece.piece_type - 1
+
+    if piece.color == chess.WHITE:
+        w_piece_idx = p_type        # 0-5
+        b_piece_idx = p_type + 6   # 6-11 (Enemy from Black's POV)
+    else:
+        w_piece_idx = p_type + 6   # 6-11 (Enemy from White's POV)
+        b_piece_idx = p_type       # 0-5 (Friendly from Black's POV)
+    
+    return w_piece_idx * 64 + square, \
+           b_piece_idx * 64 + (square ^ 56) # Vertical flip: sq ^ 56
+
 # for two accumulator
 def get_dual_indices(board: chess.Board):
     w_indices = []
     b_indices = []
 
+    # get indices of each piece
     for sq, p in board.piece_map().items():
-        p_type = p.piece_type - 1 
-        
-        if p.color == chess.WHITE:
-            w_piece_idx = p_type       # 0-5
-            b_piece_idx = p_type + 6   # 6-11 (Enemy from Black's POV)
-        else:
-            w_piece_idx = p_type + 6   # 6-11 (Enemy from White's POV)
-            b_piece_idx = p_type       # 0-5 (Friendly from Black's POV)
-
-        w_indices.append(w_piece_idx * 64 + sq)
-
-        # Vertical flip: sq ^ 56
-        b_indices.append(b_piece_idx * 64 + (sq ^ 56))
+        w_idx, b_idx = get_feature_indices(p, sq)
+        w_indices.append(w_idx)
+        b_indices.append(b_idx)
 
     return torch.tensor(w_indices, dtype=torch.long), \
            torch.tensor(b_indices, dtype=torch.long)

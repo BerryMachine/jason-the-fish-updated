@@ -1,9 +1,10 @@
 import chess
 import chess.engine
 import chess.polyglot
-import math
 import torch
-from .model import JasonNNUE
+from .model import (JasonNNUE,
+                    get_feature_indices,
+                    get_dual_indices)
 
 ################################# Constants #################################
 
@@ -17,8 +18,8 @@ UPPERBOUND = 2
 
 # magic numbers
 MATE_SCORE = 30000
-MATE_CUTOFF = 29000 # scores above this area treated as mate-related
-MAX_TT_ENTRIES = 500000 # when tt entries get too old
+MATE_CUTOFF = 29000 # scores above this area treated as mate related
+MAX_TT_ENTRIES = 1000000 # when tt entries get too old
 
 #############################################################################
 
@@ -37,22 +38,25 @@ class JasonTheFish:
         self.move_count = 0
 
         # model ###########
-        # self.device = "cpu"
-        # self.model = JasonNNUE().to(self.device)
-        # self.model.eval()
-        # torch.set_num_threads(1)
+        self.device = "cpu"
+        self.model = JasonNNUE().to(self.device)
+        self.model.eval()
+        torch.set_num_threads(1)
         
         # # load weights
         # self.model.load_state_dict(torch.load(MODEL_PATH))
 
-        # try:
-        #     self.model = torch.compile(self.model, mode="reduce-overhead")
-        #     print("huzza - torch.compiled.")
-        # except Exception as e:
-        #     print(f"NOOOO - torch.compile failed ({e})")
+        try:
+            self.model = torch.compile(self.model, mode="reduce-overhead")
+            print("huzza - torch.compiled.")
+        except Exception as e:
+            print(f"NOOOO - torch.compile failed ({e})")
         # model ###########
 
         self.tt = {}
+
+        self.acc_stack = []
+        self.init_acc()
 
         # Fallback debugging
         self.stockfish_model = chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH) # temp stockfish eval
@@ -60,6 +64,86 @@ class JasonTheFish:
         # DEBUG
         self.nodes = 0
 
+    def init_acc(self):
+        w_indices, b_indices = get_dual_indices(self.board)
+        
+        embedding_dim = self.model.embedding_bag.embedding_dim
+        white_acc = torch.zeros(embedding_dim)
+        black_acc = torch.zeros(embedding_dim)
+        
+        weights = self.model.embedding_bag.weight.detach()
+
+        # 3. Sum the weights for the starting position
+        for i in w_indices:
+            white_acc += weights[i]
+        for i in b_indices:
+            black_acc += weights[i]
+            
+        self.acc_stack.append((white_acc, black_acc))
+
+    def update_acc(self, move: chess.Move):
+        prev_white, prev_black = self.acc_stack[-1]
+        new_white = prev_white.clone()
+        new_black = prev_black.clone()
+        
+        weights = self.model.embedding_bag.weight.detach()
+
+        from_sq = move.from_square
+        to_sq = move.to_square
+        piece = self.board.piece_at(from_sq)
+
+        # 1. Remove moved piece
+        w_idx, b_idx = get_feature_indices(piece, from_sq)
+        new_white -= weights[w_idx]
+        new_black -= weights[b_idx]
+
+        # 2. Captures
+        if self.board.is_capture(move):
+            if self.board.is_en_passant(move): # en-passant (capture pawn)
+                # captured pawn is on row of from_sq and column of to_sq.
+                captured_square = chess.square(chess.square_file(to_sq), chess.square_rank(from_sq))
+                captured_piece = self.board.piece_at(captured_square)
+            else: # normal capture
+                captured_square = to_sq
+                captured_piece = self.board.piece_at(to_sq)
+            
+            if captured_piece:
+                w_idx, b_idx = get_feature_indices(captured_piece, captured_square)
+                new_white -= weights[w_idx]
+                new_black -= weights[b_idx]
+
+        # castling (move rook)
+        if self.board.is_castling(move):
+            if self.board.is_queenside_castling(move): # rook queenside castling
+                r_from, r_to = (chess.A1, chess.D1) if piece.color == chess.WHITE else (chess.A8, chess.D8)
+            else: # rook kingside castling
+                r_from, r_to = (chess.H1, chess.F1) if piece.color == chess.WHITE else (chess.H8, chess.F8)
+            
+            rook = self.board.piece_at(r_from)
+            w_idx, b_idx = get_feature_indices(rook, r_from)
+            new_white -= weights[w_idx]
+            new_black -= weights[b_idx]
+
+            w_idx, b_idx = get_feature_indices(rook, r_to)
+            new_white += weights[w_idx]
+            new_black += weights[b_idx]
+        
+        # promotion (add promoted piece)
+        if move.promotion:
+            promoted_piece = chess.Piece(move.promotion, piece.color)
+            w_idx, b_idx = get_feature_indices(promoted_piece, to_sq)
+            new_white += weights[w_idx]
+            new_black += weights[b_idx]
+        
+        # 3. Add moved piece
+        else:
+            w_idx, b_idx = get_feature_indices(piece, to_sq)
+            new_white += weights[w_idx]
+            new_black += weights[b_idx]
+        
+        self.acc_stack.append((new_white, new_black))
+        
+            
     # def eval(self):
     #     return self.model.eval_single(self.board)
 
@@ -78,7 +162,7 @@ class JasonTheFish:
             return (MATE_SCORE - curr_depth) if m > 0 else (-MATE_SCORE + curr_depth)
         
         if score is None:
-            print(self.board)
+            print(f"[DEBUG] \n {self.board}")
 
         return score.score()
 
@@ -100,9 +184,11 @@ class JasonTheFish:
 
         for move in self.board.legal_moves:
             if self.board.is_capture(move) or self.board.gives_check(move) or move.promotion:
+                self.update_acc(move)
                 self.board.push(move)
                 score = -self.q_search(-beta, -alpha, curr_depth + 1)
                 self.board.pop()
+                self.acc_stack.pop()
 
                 if score >= beta:
                     return beta
@@ -160,11 +246,11 @@ class JasonTheFish:
         orig_alpha = alpha
 
         for move in moves:
+            self.update_acc(move)
             self.board.push(move)
             score = -self.negamax(depth, -beta, -alpha, curr_depth + 1)
-            if move.promotion:
-                print(f"[DEBUG] - score: {score} for {move}")
             self.board.pop()
+            self.acc_stack.pop()
 
             if score >= beta:
                 tt_val = beta
@@ -226,9 +312,11 @@ class JasonTheFish:
             moves = sorted(self.board.legal_moves, key=root_move_score, reverse=True)
 
             for move in moves:
+                self.update_acc(move)
                 self.board.push(move)
                 val = -self.negamax(iter, -beta, -alpha, 1)
                 self.board.pop()
+                self.acc_stack.pop()
                 
                 if val > max_val:
                     max_val = val
